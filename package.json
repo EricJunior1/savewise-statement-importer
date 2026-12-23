@@ -1,0 +1,46 @@
+{
+  "name": "@ericjunior1/statement-importer",
+  "version": "0.1.0",
+  "description": "Normalize bank and mobile-money CSV and text PDF statements.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "statement-importer": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "unpdf": "1.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EricJunior1/savewise-statement-importer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/EricJunior1/savewise-statement-importer/issues"
+  },
+  "homepage": "https://github.com/EricJunior1/savewise-statement-importer#readme",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

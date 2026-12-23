@@ -1,0 +1,3 @@
+Transaction Date,Trans. Type,Amount,Bal Before,Bal After,F_ID
+23-Dec-2026,CASH_IN,100.00,25.00,125.00,example-01
+24-Dec-2026,TRANSFER,10.00,125.00,114.50,example-02

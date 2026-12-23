@@ -1,0 +1,343 @@
+import { minorToDecimalString, MoneyParseError, parseAmountToMinor } from "./money.js";
+
+export const SIGNED_AMOUNT_HEADER = "Signed amount";
+
+/** Minimal RFC 4180 parser: quoted fields, escaped quotes, CRLF/LF. No formulas are evaluated. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  let closedQuote = false;
+  const src = text.replace(/^﻿/, "");
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else {
+          quoted = false;
+          closedQuote = true;
+        }
+      } else field += ch;
+      continue;
+    }
+    if (closedQuote && ch !== "," && ch !== "\n" && ch !== "\r") {
+      throw new SyntaxError("Unexpected character after a quoted CSV field");
+    }
+    if (ch === '"') {
+      if (field !== "") throw new SyntaxError("Unexpected quote in an unquoted CSV field");
+      quoted = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+      closedQuote = false;
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && src[i + 1] === "\n") i++;
+      row.push(field);
+      if (row.some((f) => f.trim() !== "")) rows.push(row);
+      row = [];
+      field = "";
+      closedQuote = false;
+    } else field += ch;
+  }
+  if (quoted) throw new SyntaxError("CSV ends inside a quoted field");
+  row.push(field);
+  if (row.some((f) => f.trim() !== "")) rows.push(row);
+  return rows;
+}
+
+export type DateFormat = "YYYY-MM-DD" | "DD/MM/YYYY" | "MM/DD/YYYY" | "DD-MMM-YYYY";
+
+export type ColumnMapping = {
+  date: number;
+  description: number;
+  /** Either a single signed amount column, or separate debit/credit columns. */
+  amount?: number;
+  debit?: number;
+  credit?: number;
+  reference?: number;
+  balance?: number;
+  dateFormat: DateFormat;
+};
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** An optional time after the date ("27/10/2026 14:05", "27-Oct-2026 2:05 PM"). */
+const TIME = String.raw`(?:[ T]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)?`;
+const ISO_DATE = new RegExp(String.raw`^(\d{4})-(\d{2})-(\d{2})${TIME}$`);
+const SLASHED = new RegExp(String.raw`^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})${TIME}$`);
+const NAMED_MONTH = new RegExp(String.raw`^(\d{1,2})[- ]([A-Za-z]{3,9})\.?[-, ]+(\d{4}|\d{2})${TIME}$`);
+const fullYear = (y: string) => (y.length === 2 ? 2000 + Number(y) : Number(y));
+
+/** Parse a statement date as a calendar date with a noon UTC compatibility timestamp. */
+export function parseStatementDate(value: string, format: DateFormat): { localDate: string; at: Date } | null {
+  const v = value.trim();
+  let y: number, m: number, d: number;
+  let match: RegExpMatchArray | null;
+  if (format === "YYYY-MM-DD" && (match = v.match(ISO_DATE))) [y, m, d] = [+match[1], +match[2], +match[3]];
+  else if (format === "DD/MM/YYYY" && (match = v.match(SLASHED))) [d, m, y] = [+match[1], +match[2], +match[3]];
+  else if (format === "MM/DD/YYYY" && (match = v.match(SLASHED))) [m, d, y] = [+match[1], +match[2], +match[3]];
+  else if (format === "DD-MMM-YYYY" && (match = v.match(NAMED_MONTH))) {
+    // "Oct", "October" and "Sept" all name the month by their first three letters.
+    const name = match[2].toLowerCase();
+    const mi = MONTHS.indexOf(name.slice(0, 3));
+    const full = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"][mi];
+    if (mi < 0 || !(name.length === 3 || name === "sept" || name === full)) return null;
+    [d, m, y] = [+match[1], mi + 1, fullYear(match[3])];
+  } else return null;
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) return null;
+  const localDate = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return { localDate, at: new Date(Date.UTC(y, m - 1, d, 12)) };
+}
+
+/** Drops the currency and a trailing DR/CR marker that some statements print beside amounts. */
+function cleanAmount(value: string): { v: string; marker: "dr" | "cr" | null } {
+  let v = value.trim().replace(/\s/g, "").replace(/^(GH₵|GHS|GHC|¢)/i, "");
+  let marker: "dr" | "cr" | null = null;
+  const m = /^(.*?)(DR|CR)\.?$/i.exec(v);
+  if (m) {
+    v = m[1];
+    marker = m[2].toLowerCase() as "dr" | "cr";
+  }
+  return { v, marker };
+}
+
+function parseSigned(value: string): bigint {
+  const cleaned = cleanAmount(value);
+  let v = cleaned.v;
+  let negative = cleaned.marker === "dr";
+  if (/^\(.*\)$/.test(v)) {
+    negative = true;
+    v = v.slice(1, -1);
+  }
+  if (v.startsWith("-")) {
+    negative = true;
+    v = v.slice(1);
+  } else if (v.startsWith("+")) v = v.slice(1);
+  const minor = parseAmountToMinor(v);
+  return negative ? -minor : minor;
+}
+
+export type ParsedRow = {
+  rowNumber: number;
+  localDate: string;
+  occurredAt: Date;
+  description: string;
+  /** Positive = money in, negative = money out. */
+  signedAmountMinor: bigint;
+  reference: string | null;
+  /** Statement running balance after this row, when a balance column is mapped and parses. */
+  balanceMinor: bigint | null;
+  raw: string[];
+};
+
+export type RowError = { rowNumber: number; message: string; raw: string[] };
+
+export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = true } = {}): { parsed: ParsedRow[]; errors: RowError[] } {
+  const parsed: ParsedRow[] = [];
+  const errors: RowError[] = [];
+  const body = hasHeader ? rows.slice(1) : rows;
+  body.forEach((raw, idx) => {
+    const rowNumber = idx + 1;
+    const date = parseStatementDate(raw[mapping.date] ?? "", mapping.dateFormat);
+    if (!date) return errors.push({ rowNumber, message: `Unrecognised date "${raw[mapping.date] ?? ""}" (expected ${mapping.dateFormat})`, raw });
+    const description = (raw[mapping.description] ?? "").trim();
+    if (!description) return errors.push({ rowNumber, message: "Missing description", raw });
+    let signed: bigint;
+    try {
+      if (mapping.amount !== undefined) {
+        if (!(raw[mapping.amount] ?? "").trim()) return errors.push({ rowNumber, message: "No amount: nothing changed hands, so there's nothing to import", raw });
+        signed = parseSigned(raw[mapping.amount] ?? "");
+      } else {
+        const debit = (raw[mapping.debit ?? -1] ?? "").trim();
+        const credit = (raw[mapping.credit ?? -1] ?? "").trim();
+        const debitMinor = debit ? parseAmountToMinor(cleanAmount(debit).v) : 0n;
+        const creditMinor = credit ? parseAmountToMinor(cleanAmount(credit).v) : 0n;
+        if (debitMinor && creditMinor) return errors.push({ rowNumber, message: "Row has both debit and credit values", raw });
+        if (!debit && !credit) return errors.push({ rowNumber, message: "Row has no amount", raw });
+        signed = creditMinor - debitMinor;
+      }
+    } catch (e) {
+      return errors.push({ rowNumber, message: e instanceof MoneyParseError ? e.message : "Invalid amount", raw });
+    }
+    if (signed === 0n) return errors.push({ rowNumber, message: "Amount is zero", raw });
+    const reference = mapping.reference !== undefined ? (raw[mapping.reference] ?? "").trim() || null : null;
+    let balanceMinor: bigint | null = null;
+    const balanceCell = mapping.balance !== undefined ? (raw[mapping.balance] ?? "").trim() : "";
+    if (balanceCell) {
+      try {
+        balanceMinor = parseSigned(balanceCell);
+      } catch {
+        balanceMinor = null; // a malformed balance never blocks the row; it just isn't used to reconcile
+      }
+    }
+    parsed.push({ rowNumber, localDate: date.localDate, occurredAt: date.at, description, signedAmountMinor: signed, reference, balanceMinor, raw });
+  });
+  return { parsed, errors };
+}
+
+/** A cell that reads as money going out: a minus sign, brackets or a DR marker. */
+export function looksLikeMoneyOut(cell: string): boolean {
+  const v = cell.trim();
+  return /\d/.test(v) && (/^-/.test(v) || /^\(.*\)$/.test(v) || /DR\.?$/i.test(v));
+}
+
+/** Per column: does any row show money going out? Used to warn about unsigned amount columns. */
+export function moneyOutColumns(rows: string[][], columns: number): boolean[] {
+  return Array.from({ length: columns }, (_, i) => rows.some((r) => looksLikeMoneyOut(r[i] ?? "")));
+}
+
+export const UNLISTED_CHANGE = "Balance change not listed on the statement";
+
+/**
+ * Wallet statements (MTN MoMo and others) print an unsigned amount plus the balance before and
+ * after each transaction. The change in balance is the true signed amount, fees and levies
+ * included, so it's added as its own column for the mapping step to pick.
+ *
+ * MoMo also prints some rows with both balances as 0 (loan repayments, payments from another
+ * wallet) and leaves some deductions out entirely. Walking the balances in time order finds those
+ * gaps: a gap's own row (the 0-balance row whose amount matches, else the one printed with a 0
+ * amount) gets the gap as its amount, with its balances filled in; a gap with no such row becomes
+ * one clearly labelled extra row. A 0-balance row the balance didn't
+ * move for keeps no amount, so it's shown but not imported. The total then matches the statement.
+ */
+export function withSignedAmount(rows: string[][], { inferBalanceGaps = false } = {}): string[][] {
+  if (rows.length === 0) return rows;
+  const [header, ...input] = rows;
+  const before = header.findIndex((h) => /bal(ance)?\.?\s*before|opening\s*bal/i.test(h));
+  const after = header.findIndex((h) => /bal(ance)?\.?\s*after|closing\s*bal/i.test(h));
+  if (before < 0 || after < 0 || header.includes(SIGNED_AMOUNT_HEADER)) return rows;
+  const money = (v: string | undefined): bigint | null => {
+    try {
+      return v && v.trim() ? parseSigned(v) : null;
+    } catch {
+      return null;
+    }
+  };
+  const body = input.map((row) => [...header.map((_, i) => row[i] ?? ""), ""]);
+  const bal = body.map((r) => ({ b: money(r[before]), a: money(r[after]) }));
+  const known = (i: number) => bal[i].b !== null && bal[i].a !== null && !(bal[i].b === 0n && bal[i].a === 0n);
+  for (let i = 0; i < body.length; i++) if (known(i) && bal[i].a !== bal[i].b) body[i][header.length] = minorToDecimalString(bal[i].a! - bal[i].b!);
+
+  if (!inferBalanceGaps) return [[...header, SIGNED_AMOUNT_HEADER], ...body];
+
+  // Which way does the file run? Consecutive rows chain after → before when oldest first.
+  const knownIdx = body.map((_, i) => i).filter(known);
+  let forward = 0, backward = 0;
+  for (let k = 1; k < knownIdx.length; k++) {
+    const [p, q] = [bal[knownIdx[k - 1]], bal[knownIdx[k]]];
+    if (p.a === q.b) forward++;
+    if (q.a === p.b) backward++;
+  }
+  if (knownIdx.length < 2 || forward + backward < (knownIdx.length - 1) / 2) return [[...header, SIGNED_AMOUNT_HEADER], ...body];
+  const order = body.map((_, i) => i);
+  if (backward > forward) order.reverse();
+
+  const dateCol = header.findIndex((h) => /date/i.test(h));
+  const amountCol = header.findIndex((h) => /^amount$/i.test(h.trim()));
+  const descCol = [/descr|narrat|details|particular|memo|remark/i, /^trans(action|\.)?\s*type$/i].map((re) => header.findIndex((h) => re.test(h.trim()))).find((i) => i >= 0) ?? -1;
+  const extra = new Map<number, string[][]>(); // rows to add just before (in time) body[i]
+  let prevAfter: bigint | null = null;
+  let pending: number[] = [];
+  for (const i of order) {
+    if (!known(i)) {
+      pending.push(i);
+      continue;
+    }
+    const gap = prevAfter === null ? 0n : bal[i].b! - prevAfter;
+    if (gap !== 0n) {
+      // The gap's own row: the one whose amount matches it, else the only one printed with 0.
+      const zero = pending.filter((k) => bal[k].b === 0n && bal[k].a === 0n);
+      const amountOf = (k: number) => (amountCol >= 0 ? money(body[k][amountCol]) : null);
+      const size = gap < 0n ? -gap : gap;
+      const matching = zero.filter((k) => amountOf(k) === size);
+      const blank = zero.filter((k) => !amountOf(k));
+      const lone = matching.length === 1 ? matching[0] : blank.length === 1 ? blank[0] : zero.length === 1 ? zero[0] : -1;
+      if (lone >= 0) {
+        body[lone][before] = minorToDecimalString(prevAfter!);
+        body[lone][after] = minorToDecimalString(bal[i].b!);
+        body[lone][header.length] = minorToDecimalString(gap);
+      } else {
+        const row = header.map(() => "");
+        if (dateCol >= 0) row[dateCol] = body[i][dateCol];
+        if (descCol >= 0) row[descCol] = UNLISTED_CHANGE;
+        row[before] = minorToDecimalString(prevAfter!);
+        row[after] = minorToDecimalString(bal[i].b!);
+        extra.set(i, [[...row, minorToDecimalString(gap)]]);
+      }
+    }
+    pending = [];
+    prevAfter = bal[i].a;
+  }
+  // Extra rows go next to the row they precede in time, keeping the file's own order.
+  const out: string[][] = [];
+  body.forEach((r, i) => {
+    const add = extra.get(i) ?? [];
+    if (backward > forward) out.push(r, ...add);
+    else out.push(...add, r);
+  });
+  return [[...header, SIGNED_AMOUNT_HEADER], ...out];
+}
+
+/** Guess a column mapping from header names and the first data rows. */
+export function guessMapping(header: string[], sample: string[][]): Partial<ColumnMapping> {
+  // Patterns are tried in order: an earlier pattern wins over a column further left.
+  const find = (...patterns: RegExp[]) => {
+    for (const p of patterns) {
+      const i = header.findIndex((h) => p.test(h.trim()));
+      if (i >= 0) return i;
+    }
+    return undefined;
+  };
+  const date = find(/^(transaction |txn |trans\.? |value |posting )?date$/i, /date/i);
+  const description = find(/descr|narrat|details|particular|memo|remark/i, /^trans(action|\.)?\s*type$/i);
+  const signedAmount = find(new RegExp(`^${SIGNED_AMOUNT_HEADER}$`, "i"));
+  const debit = signedAmount === undefined ? find(/^debit|withdraw|money out|paid out|^dr\.?$/i) : undefined;
+  const credit = signedAmount === undefined ? find(/^credit|deposit|lodg|money in|paid in|^cr\.?$/i) : undefined;
+  const amount = signedAmount ?? (debit === undefined && credit === undefined ? find(/amount|value/i) : undefined);
+  const reference = find(/ref|transaction id|txn id|receipt|^f_?id$/i);
+  const balance = find(/^(running |closing |book )?balance$/i, /bal(ance)?\.?\s*after/i, /balance/i);
+  let dateFormat: DateFormat | undefined;
+  if (date !== undefined) {
+    const values = sample.map((r) => r[date] ?? "").filter(Boolean);
+    const formats: DateFormat[] = ["YYYY-MM-DD", "DD/MM/YYYY", "DD-MMM-YYYY", "MM/DD/YYYY"];
+    // Ghana statements use day-first; prefer it whenever both orders parse.
+    let best = 0;
+    for (const format of formats) {
+      const matches = values.filter((value) => parseStatementDate(value, format)).length;
+      if (matches > best) {
+        dateFormat = format;
+        best = matches;
+      }
+    }
+  }
+  return { date, description, amount, debit, credit, reference, balance, dateFormat };
+}
+
+/** Escape a cell for CSV export, neutralising spreadsheet formula injection. */
+export function csvCell(value: string): string {
+  let v = value;
+  if (/^\s*[=+\-@]|^[\t\r\n]/.test(v)) v = `'${v}`;
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+/** Text cells are escaped; `{ number }` cells (validated decimals like "-12.00") are written as-is. */
+export type CsvValue = string | { number: string };
+
+export function toCsv(rows: CsvValue[][]): string {
+  return rows
+    .map((r) =>
+      r
+        .map((c) => {
+          if (typeof c === "string") return csvCell(c);
+          if (!/^-?\d+(\.\d+)?$/.test(c.number)) throw new Error("Invalid numeric CSV cell");
+          return c.number;
+        })
+        .join(","),
+    )
+    .join("\r\n");
+}

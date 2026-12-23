@@ -1,0 +1,7 @@
+{
+  "date": 0,
+  "description": 1,
+  "amount": 2,
+  "reference": 3,
+  "dateFormat": "DD/MM/YYYY"
+}
