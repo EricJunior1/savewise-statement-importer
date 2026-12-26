@@ -1,6 +1,6 @@
 {
   "name": "@ericjunior1/statement-importer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Normalize bank and mobile-money CSV and text PDF statements.",
   "type": "module",
   "license": "MIT",

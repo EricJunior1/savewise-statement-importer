@@ -143,6 +143,9 @@ export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = 
   const body = hasHeader ? rows.slice(1) : rows;
   body.forEach((raw, idx) => {
     const rowNumber = idx + 1;
+    if (hasHeader && raw.length > rows[0].length) {
+      return errors.push({ rowNumber, message: "Row has more fields than the header. Check CSV quoting.", raw });
+    }
     const date = parseStatementDate(raw[mapping.date] ?? "", mapping.dateFormat);
     if (!date) return errors.push({ rowNumber, message: `Unrecognised date "${raw[mapping.date] ?? ""}" (expected ${mapping.dateFormat})`, raw });
     const description = (raw[mapping.description] ?? "").trim();
@@ -218,7 +221,11 @@ export function withSignedAmount(rows: string[][], { inferBalanceGaps = false } 
       return null;
     }
   };
-  const body = input.map((row) => [...header.map((_, i) => row[i] ?? ""), ""]);
+  const body = input.map((row) => [
+    ...header.map((_, i) => row[i] ?? ""),
+    "",
+    ...row.slice(header.length),
+  ]);
   const bal = body.map((r) => ({ b: money(r[before]), a: money(r[after]) }));
   const known = (i: number) => bal[i].b !== null && bal[i].a !== null && !(bal[i].b === 0n && bal[i].a === 0n);
   for (let i = 0; i < body.length; i++) if (known(i) && bal[i].a !== bal[i].b) body[i][header.length] = minorToDecimalString(bal[i].a! - bal[i].b!);

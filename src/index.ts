@@ -10,6 +10,9 @@ export {
 } from "./csv.js";
 export type { ColumnMapping, DateFormat, ParsedRow, RowError } from "./csv.js";
 export { MAX_PDF_PAGES, MAX_STATEMENT_BYTES, readPdfStatement } from "./pdf.js";
+export { toActualCsv } from "./actual-csv.js";
+export { auditRunningBalances } from "./balance-audit.js";
+export type { BalanceAudit, BalanceMismatch, BalanceOrder } from "./balance-audit.js";
 export { tableFromPdfWords } from "./pdf-table.js";
 export type { PdfTable, PdfWord } from "./pdf-table.js";
 

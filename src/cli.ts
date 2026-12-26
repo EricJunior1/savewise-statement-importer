@@ -2,17 +2,23 @@
 import { open, readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { parseArgs } from "node:util";
-import { importCsv, importPdf, MAX_STATEMENT_BYTES, toCsv, type ColumnMapping } from "./index.js";
+import {
+  auditRunningBalances, importCsv, importPdf, MAX_STATEMENT_BYTES, toActualCsv, toCsv,
+  type BalanceOrder, type ColumnMapping, type DateFormat, type RowError,
+} from "./index.js";
 
 const usage = `Usage: statement-importer <file.csv|file.pdf> [options]
 
-  --format json|csv   Output format (default: json)
-  --mapping PATH      JSON file with an explicit zero-based column mapping
-  --no-header         CSV input has no header (requires --mapping)
-  --help              Show this help
+  --format json|csv|actual-csv   Output format (default: json)
+  --mapping PATH                 JSON file with an explicit zero-based column mapping
+  --date-format FORMAT           Override inferred date order
+  --no-header                    CSV input has no header (requires --mapping)
+  --verify-balances              Export only if consecutive balances reconcile
+  --balance-order ORDER          oldest-first or newest-first (with --verify-balances)
+  --help                         Show this help
 
 For password-protected PDFs, set STATEMENT_PDF_PASSWORD.
-Exit codes: 0 all rows valid, 1 input or configuration error, 2 rejected rows.
+Exit codes: 0 success, 1 input or configuration error, 2 rejected rows, 3 balance verification failed.
 `;
 
 async function readStatement(path: string): Promise<Uint8Array> {
@@ -36,12 +42,43 @@ async function readStatement(path: string): Promise<Uint8Array> {
   }
 }
 
+function reportRejectedRows(errors: readonly RowError[]): void {
+  const rowNumbers = errors.slice(0, 10).map(({ rowNumber }) => rowNumber).join(", ");
+  process.stderr.write(`Rejected ${errors.length} data row(s). First rejected row numbers: ${rowNumbers}.\n`);
+  process.exitCode = 2;
+}
+
+function readDateFormat(value: string | undefined): DateFormat | undefined {
+  switch (value) {
+    case undefined:
+    case "YYYY-MM-DD":
+    case "DD/MM/YYYY":
+    case "MM/DD/YYYY":
+    case "DD-MMM-YYYY":
+      return value;
+    default:
+      throw new Error("--date-format must be YYYY-MM-DD, DD/MM/YYYY, MM/DD/YYYY, or DD-MMM-YYYY.");
+  }
+}
+
+function readBalanceOrder(value: string | undefined, verify: boolean): BalanceOrder | undefined {
+  if (value === undefined) return undefined;
+  if (!verify) throw new Error("--balance-order requires --verify-balances.");
+  if (value !== "oldest-first" && value !== "newest-first") {
+    throw new Error("--balance-order must be oldest-first or newest-first.");
+  }
+  return value;
+}
+
 async function main(): Promise<void> {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
       format: { type: "string", default: "json" },
       mapping: { type: "string" },
+      "date-format": { type: "string" },
+      "verify-balances": { type: "boolean" },
+      "balance-order": { type: "string" },
       "no-header": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -51,7 +88,12 @@ async function main(): Promise<void> {
     return;
   }
   if (positionals.length !== 1) throw new Error("Provide one statement file. Use --help for options.");
-  if (values.format !== "json" && values.format !== "csv") throw new Error("--format must be json or csv.");
+  if (values.format !== "json" && values.format !== "csv" && values.format !== "actual-csv") {
+    throw new Error("--format must be json, csv, or actual-csv.");
+  }
+  const dateFormat = readDateFormat(values["date-format"]);
+  const verifyBalances = values["verify-balances"] ?? false;
+  const order = readBalanceOrder(values["balance-order"], verifyBalances);
 
   const [path] = positionals;
   const extension = extname(path).toLowerCase();
@@ -68,8 +110,31 @@ async function main(): Promise<void> {
 
   const bytes = await readStatement(path);
   const result = extension === ".pdf"
-    ? await importPdf(bytes, { mapping, password: process.env.STATEMENT_PDF_PASSWORD })
-    : importCsv(new TextDecoder("utf-8", { fatal: true }).decode(bytes), { mapping, hasHeader: !values["no-header"] });
+    ? await importPdf(bytes, { mapping, dateFormat, password: process.env.STATEMENT_PDF_PASSWORD })
+    : importCsv(new TextDecoder("utf-8", { fatal: true }).decode(bytes), { mapping, dateFormat, hasHeader: !values["no-header"] });
+  if (result.errors.length > 0 && (verifyBalances || values.format === "actual-csv")) {
+    reportRejectedRows(result.errors);
+    return;
+  }
+
+  if (verifyBalances) {
+    const audit = auditRunningBalances(result.parsed, { order });
+    if (audit.status !== "balanced") {
+      const mismatches = audit.mismatches.slice(0, 10).map(({ rowNumber }) => rowNumber).join(", ");
+      process.stderr.write(mismatches
+        ? `Running balance mismatch at data row(s): ${mismatches}.\n`
+        : "Running balances could not be verified. Check row order, balance columns, and missing values.\n");
+      process.exitCode = 3;
+      return;
+    }
+    process.stderr.write(`Verified ${audit.checkedTransitions} running balance transition(s).\n`);
+  }
+
+  if (values.format === "actual-csv") {
+    process.stdout.write(toActualCsv(result));
+    return;
+  }
+
   const transactions = result.parsed.map(({ raw: _raw, occurredAt: _at, ...row }) => ({
     ...row,
     signedAmountMinor: row.signedAmountMinor.toString(),
@@ -86,11 +151,7 @@ async function main(): Promise<void> {
     ]);
     process.stdout.write(toCsv([header, ...body]) + "\r\n");
   }
-  if (errors.length) {
-    const rowNumbers = errors.slice(0, 10).map(({ rowNumber }) => rowNumber).join(", ");
-    process.stderr.write(`Rejected ${errors.length} data row(s). First rejected row numbers: ${rowNumbers}.\n`);
-    process.exitCode = 2;
-  }
+  if (errors.length) reportRejectedRows(result.errors);
 }
 
 main().catch((error: unknown) => {

@@ -112,11 +112,14 @@ export function tableFromPdfWords(pages: PdfWord[][]): PdfTable | null {
     for (let i = 0; i < lines.length; i++) {
       const found = headerAt(lines, i);
       if (!found) continue;
-      // A later page's header only replaces positions; the column names stay the first page's.
-      if (!header || found.cols.length === header.length) {
-        cols = found.cols;
-        header ??= found.cols.map((c) => c.name);
+      const names = found.cols.map(({ name }) => name);
+      const canonical = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+      if (header && (names.length !== header.length ||
+          header.some((name, i) => canonical(name) !== canonical(names[i])))) {
+        throw new Error("PDF transaction columns change between pages. Import each layout separately or use CSV.");
       }
+      cols = found.cols;
+      header ??= names;
       start = i + found.height;
       break;
     }
