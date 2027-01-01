@@ -258,3 +258,24 @@ test("card numbers and deposit identifiers never replace the transaction amount"
   const csv = "Date,Description,Debit Card Number,Debit Amount,Credit Amount\n2026-04-02,Demo,1234,25,";
   assert.equal(importCsv(csv).parsed[0].signedAmountMinor, -2500n);
 });
+
+test("derived amounts distinguish malformed balances from unchanged balances", () => {
+  const csv = [
+    "Date,Description,Amount,Balance Before,Balance After",
+    "2026-04-02,Demo,50,broken,75",
+    "2026-04-03,Demo,25,75,invalid",
+    "2026-04-04,Demo,0,75,75",
+    "2026-04-05,Demo,25,75,50",
+  ].join("\n");
+  const { parsed, errors } = importCsv(csv);
+  assert.deepEqual(errors.map((e) => e.rowNumber), [1, 2, 3]);
+  assert.equal(errors[0].message, "Invalid balance before transaction");
+  assert.equal(errors[1].message, "Invalid balance after transaction");
+  assert.match(errors[2].message, /nothing changed hands/);
+  assert.deepEqual(parsed.map((r) => r.signedAmountMinor), [-2500n]);
+
+  const mapping = { date: 0, description: 1, amount: 2, dateFormat: "YYYY-MM-DD" };
+  const explicit = importCsv(csv.split("\n").slice(0, 3).join("\n"), { mapping });
+  assert.deepEqual(explicit.errors, []);
+  assert.deepEqual(explicit.parsed.map((r) => r.signedAmountMinor), [5000n, 2500n]);
+});
