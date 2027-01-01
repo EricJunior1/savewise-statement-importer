@@ -68,9 +68,9 @@ export type ColumnMapping = {
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** An optional time after the date ("27/10/2026 14:05", "27-Oct-2026 2:05 PM"). */
-const TIME = String.raw`(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp][Mm]))?)?`;
+const TIME = String.raw`(?:(?: +|T)(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp][Mm]))?)?`;
 const ISO_DATE = new RegExp(String.raw`^(\d{4})-(\d{2})-(\d{2})${TIME}$`);
-const SLASHED = new RegExp(String.raw`^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})${TIME}$`);
+const SLASHED = new RegExp(String.raw`^(\d{1,2})([/.\-])(\d{1,2})\2(\d{4})${TIME}$`);
 const NAMED_MONTH = new RegExp(String.raw`^(\d{1,2})[- ]([A-Za-z]{3,9})\.?[-, ]+(\d{4}|\d{2})${TIME}$`);
 const fullYear = (y: string) => (y.length === 2 ? 2000 + Number(y) : Number(y));
 
@@ -89,10 +89,13 @@ export function parseStatementDate(value: string, format: DateFormat): { localDa
   const v = value.trim();
   let y: number, m: number, d: number;
   let match: RegExpMatchArray | null;
+  let timeStart = 4;
   if (format === "YYYY-MM-DD" && (match = v.match(ISO_DATE))) [y, m, d] = [+match[1], +match[2], +match[3]];
-  else if (format === "DD/MM/YYYY" && (match = v.match(SLASHED))) [d, m, y] = [+match[1], +match[2], +match[3]];
-  else if (format === "MM/DD/YYYY" && (match = v.match(SLASHED))) [m, d, y] = [+match[1], +match[2], +match[3]];
-  else if (format === "DD-MMM-YYYY" && (match = v.match(NAMED_MONTH))) {
+  else if ((format === "DD/MM/YYYY" || format === "MM/DD/YYYY") && (match = v.match(SLASHED))) {
+    if (format === "DD/MM/YYYY") [d, m, y] = [+match[1], +match[3], +match[4]];
+    else [m, d, y] = [+match[1], +match[3], +match[4]];
+    timeStart = 5; // The repeated date delimiter adds one capture.
+  } else if (format === "DD-MMM-YYYY" && (match = v.match(NAMED_MONTH))) {
     // "Oct", "October" and "Sept" all name the month by their first three letters.
     const name = match[2].toLowerCase();
     const mi = MONTHS.indexOf(name.slice(0, 3));
@@ -100,7 +103,7 @@ export function parseStatementDate(value: string, format: DateFormat): { localDa
     if (mi < 0 || !(name.length === 3 || name === "sept" || name === full)) return null;
     [d, m, y] = [+match[1], mi + 1, fullYear(match[3])];
   } else return null;
-  if (!isValidClockTime(match[4], match[5], match[6], match[7])) return null;
+  if (!isValidClockTime(match[timeStart], match[timeStart + 1], match[timeStart + 2], match[timeStart + 3])) return null;
   const probe = new Date(Date.UTC(y, m - 1, d));
   if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) return null;
   const localDate = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;

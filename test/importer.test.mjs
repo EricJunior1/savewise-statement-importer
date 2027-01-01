@@ -266,6 +266,50 @@ test("parseStatementDate validates optional 24-hour and AM/PM clock times", () =
   );
 });
 
+test("parseStatementDate rejects mixed date delimiters and repeated time separators", () => {
+  for (const format of ["DD/MM/YYYY", "MM/DD/YYYY"]) {
+    const date = format === "DD/MM/YYYY" ? "2026-03-02" : "2026-02-03";
+    const expected = { localDate: date, at: new Date(`${date}T12:00:00.000Z`) };
+    for (const delimiter of ["/", ".", "-"]) {
+      for (const suffix of ["", " 12:13", "  12:13:14", "T12:13", " 2:13 PM"]) {
+        assert.deepEqual(parseStatementDate(`02${delimiter}03${delimiter}2026${suffix}`, format), expected);
+      }
+      for (const suffix of [" 24:00", "T12:60", " 12:13:60", " 13:00 AM"]) {
+        assert.equal(parseStatementDate(`02${delimiter}03${delimiter}2026${suffix}`, format), null);
+      }
+      for (const other of ["/", ".", "-"].filter(value => value !== delimiter)) {
+        assert.equal(parseStatementDate(`02${delimiter}03${other}2026`, format), null);
+      }
+    }
+  }
+  for (const [date, format] of [
+    ["2026-01-01", "YYYY-MM-DD"], ["02/03/2026", "DD/MM/YYYY"],
+    ["02.03.2026", "MM/DD/YYYY"], ["02-Mar-2026", "DD-MMM-YYYY"],
+  ]) {
+    assert.ok(parseStatementDate(`${date} 12:13`, format));
+    assert.ok(parseStatementDate(`${date}T12:13`, format));
+    for (const separator of ["TT", " T", "T ", "T T"]) {
+      assert.equal(parseStatementDate(`${date}${separator}12:13`, format), null);
+    }
+  }
+});
+
+test("default CSV mapping rejects malformed dates without changing day-first inference or amounts", () => {
+  const result = importCsv([
+    "Date,Description,Amount",
+    "02/03/2026,Valid slash,15",
+    "02/03-2026,Invalid mixed,20",
+    "03.04.2026 12:13,Valid dot,-5",
+    "03-04-2026TT12:13,Invalid time,25",
+    "05-06-2026,Valid hyphen,7",
+  ].join("\n"));
+  assert.equal(result.mapping.dateFormat, "DD/MM/YYYY");
+  assert.deepEqual(result.parsed.map(row => [row.localDate, row.signedAmountMinor]), [
+    ["2026-03-02", 1500n], ["2026-04-03", -500n], ["2026-06-05", 700n],
+  ]);
+  assert.deepEqual(result.errors.map(row => row.rowNumber), [2, 4]);
+});
+
 test("card numbers and deposit identifiers never replace the transaction amount", () => {
   for (const header of ["Credit Card Number", "Debit Card No.", "Deposit ID", "Withdrawal Reference", "CreditCardNumber", "Deposit_ID"]) {
     const csv = `Date,Description,${header},Amount\n2026-04-02,Demo,1234,-25`;
