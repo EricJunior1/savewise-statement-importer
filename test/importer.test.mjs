@@ -297,3 +297,29 @@ test("derived amounts distinguish malformed balances from unchanged balances", (
   assert.deepEqual(explicit.errors, []);
   assert.deepEqual(explicit.parsed.map((r) => r.signedAmountMinor), [5000n, 2500n]);
 });
+
+test("duplicate split headings require an explicit choice without exposing row data", () => {
+  for (const [columns, direction, expected] of [
+    ["Debit,Credit, cReDiT ", "credit", 9000n],
+    ["Credit,Debit, dEbIt ", "debit", -9000n],
+  ]) {
+    const header = "Date,Description," + columns;
+    const row = "2026-04-02,Demo,0,20,90";
+    const csv = header + "\n" + row;
+    const guess = guessMapping(header.split(","), [row.split(",")]);
+    assert.equal(guess.debit, undefined);
+    assert.equal(guess.credit, undefined);
+    assert.throws(() => importCsv(csv), (error) => {
+      assert.match(error.message, new RegExp("multiple " + direction + " columns.*--mapping", "i"));
+      assert.doesNotMatch(error.message, /Demo|20|90/);
+      return true;
+    });
+    const mapping = { date: 0, description: 1, dateFormat: "YYYY-MM-DD", [direction]: 4 };
+    assert.equal(importCsv(csv, { mapping }).parsed[0].signedAmountMinor, expected);
+
+    const balances = header + ",Balance Before,Balance After\n" + row + ",100,75";
+    assert.equal(importCsv(balances).parsed[0].signedAmountMinor, -2500n);
+  }
+  const split = "Date,Description,Debit,Credit\n2026-04-02,Demo,0,20";
+  assert.equal(importCsv(split).parsed[0].signedAmountMinor, 2000n);
+});
