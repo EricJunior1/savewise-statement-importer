@@ -330,7 +330,7 @@ export function withSignedAmount(rows: string[][], { inferBalanceGaps = false } 
   return [[...header, SIGNED_AMOUNT_HEADER], ...out];
 }
 
-export function hasDuplicateHeader(header: string[], name: "amount" | "balance"): boolean {
+export function hasDuplicateHeader(header: string[], name: "amount" | "balance" | "debit" | "credit"): boolean {
   return header.filter((h) => h.trim().toLowerCase() === name).length > 1;
 }
 
@@ -384,6 +384,10 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
         best = matches;
       }
     }
+  }
+  // Leaving just one direction mapped could silently discard the other.
+  if (signedAmount === undefined && (hasDuplicateHeader(header, "debit") || hasDuplicateHeader(header, "credit"))) {
+    return { date, description, reference, balance, dateFormat };
   }
   return { date, description, amount, debit, credit, reference, balance, dateFormat };
 }

@@ -48,8 +48,13 @@ export function normalize(rows: string[][], options: ImportOptions): ImportResul
   const validColumn = (index: unknown): index is number =>
     typeof index === "number" && Number.isInteger(index) && index >= 0 && index < width;
 
-  if (!options.mapping && amount === undefined && debit === undefined && credit === undefined && hasDuplicateHeader(header, "amount")) {
-    throw new Error("Multiple Amount columns. Choose one in the mapping or use --mapping with a zero-based amount index.");
+  if (!options.mapping && amount === undefined && debit === undefined && credit === undefined) {
+    for (const name of ["debit", "credit", "amount"] as const) {
+      if (hasDuplicateHeader(header, name)) {
+        const label = name[0].toUpperCase() + name.slice(1);
+        throw new Error(`Multiple ${label} columns. Choose one in the mapping or use --mapping with a zero-based ${name} index.`);
+      }
+    }
   }
   if (!options.mapping && balance === undefined && hasDuplicateHeader(header, "balance")) {
     throw new Error("Multiple Balance columns. Choose one in the mapping or use --mapping with a zero-based balance index.");
