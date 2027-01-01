@@ -65,7 +65,7 @@ export function normalize(rows: string[][], options: ImportOptions): ImportResul
   }
 
   const resolved: ColumnMapping = { date, description, dateFormat, amount, debit, credit, reference, balance };
-  return { mapping: resolved, ...mapRows(sourceRows, resolved, { hasHeader }), derivedAmounts };
+  return { mapping: resolved, ...mapRows(sourceRows, resolved, { hasHeader, derivedAmounts }), derivedAmounts };
 }
 
 export function importCsv(text: string, options: ImportOptions = {}): ImportResult {

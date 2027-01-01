@@ -150,9 +150,24 @@ export type ParsedRow = {
 
 export type RowError = { rowNumber: number; message: string; raw: string[] };
 
-export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = true } = {}): { parsed: ParsedRow[]; errors: RowError[] } {
+function balanceColumns(header: string[]) {
+  const before = header.findIndex((h) => /bal(ance)?\.?\s*before|opening\s*bal/i.test(h));
+  const after = header.findIndex((h) => /bal(ance)?\.?\s*after|closing\s*bal/i.test(h));
+  return { before, after };
+}
+
+function money(v: string | undefined): bigint | null {
+  try {
+    return v && v.trim() ? parseSigned(v) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = true, derivedAmounts = false } = {}): { parsed: ParsedRow[]; errors: RowError[] } {
   const parsed: ParsedRow[] = [];
   const errors: RowError[] = [];
+  const balances = derivedAmounts ? balanceColumns(rows[0]) : undefined;
   const body = hasHeader ? rows.slice(1) : rows;
   body.forEach((raw, idx) => {
     const rowNumber = idx + 1;
@@ -166,7 +181,16 @@ export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = 
     let signed: bigint;
     try {
       if (mapping.amount !== undefined) {
-        if (!(raw[mapping.amount] ?? "").trim()) return errors.push({ rowNumber, message: "No amount: nothing changed hands, so there's nothing to import", raw });
+        if (!(raw[mapping.amount] ?? "").trim()) {
+          if (balances) {
+            for (const position of ["before", "after"] as const) {
+              if (money(raw[balances[position]]) === null) {
+                return errors.push({ rowNumber, message: `Invalid balance ${position} transaction`, raw });
+              }
+            }
+          }
+          return errors.push({ rowNumber, message: "No amount: nothing changed hands, so there's nothing to import", raw });
+        }
         signed = parseSigned(raw[mapping.amount] ?? "");
       } else {
         const debit = (raw[mapping.debit ?? -1] ?? "").trim();
@@ -224,16 +248,8 @@ export const UNLISTED_CHANGE = "Balance change not listed on the statement";
 export function withSignedAmount(rows: string[][], { inferBalanceGaps = false } = {}): string[][] {
   if (rows.length === 0) return rows;
   const [header, ...input] = rows;
-  const before = header.findIndex((h) => /bal(ance)?\.?\s*before|opening\s*bal/i.test(h));
-  const after = header.findIndex((h) => /bal(ance)?\.?\s*after|closing\s*bal/i.test(h));
+  const { before, after } = balanceColumns(header);
   if (before < 0 || after < 0 || header.includes(SIGNED_AMOUNT_HEADER)) return rows;
-  const money = (v: string | undefined): bigint | null => {
-    try {
-      return v && v.trim() ? parseSigned(v) : null;
-    } catch {
-      return null;
-    }
-  };
   const body = input.map((row) => [
     ...header.map((_, i) => row[i] ?? ""),
     "",
