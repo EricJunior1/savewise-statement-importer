@@ -197,7 +197,7 @@ export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = 
       return errors.push({ rowNumber, message: "Row has more fields than the header. Check CSV quoting.", raw });
     }
     const date = parseStatementDate(raw[mapping.date] ?? "", mapping.dateFormat);
-    if (!date) return errors.push({ rowNumber, message: `Unrecognised date "${raw[mapping.date] ?? ""}" (expected ${mapping.dateFormat})`, raw });
+    if (!date) return errors.push({ rowNumber, message: `Unrecognised date (expected ${mapping.dateFormat})`, raw });
     const description = (raw[mapping.description] ?? "").trim();
     if (!description) return errors.push({ rowNumber, message: "Missing description", raw });
     let signed: bigint;

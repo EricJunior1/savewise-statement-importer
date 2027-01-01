@@ -42,6 +42,32 @@ test("signed Ghanaian money, exact minor units and bad dates", () => {
   assert.equal(unsafeDate.errors.length, 1);
 });
 
+test("invalid date diagnostics retain the expected format without exposing the raw value", async () => {
+  const raw = await readFile(fixture("invalid-date.csv"), "utf8");
+  const result = importCsv(raw);
+  assert.deepEqual(result.parsed.map(row => [row.localDate, row.signedAmountMinor]), [["2026-04-02", 2000n]]);
+  assert.deepEqual(result.errors, [{
+    rowNumber: 2,
+    message: "Unrecognised date (expected YYYY-MM-DD)",
+    raw: ["PRIVATE-DEMO", "Example", "15"],
+  }]);
+  assert.ok(!result.errors[0].message.includes("PRIVATE-DEMO"));
+});
+
+test("CLI JSON date errors omit raw date values and preserve valid transactions", () => {
+  const result = cli(fixture("invalid-date.csv"));
+  assert.equal(result.status, 2, result.stderr);
+  const { transactions, errors } = JSON.parse(result.stdout);
+  assert.deepEqual(transactions.map(row => [row.localDate, row.signedAmountMinor]), [["2026-04-02", "2000"]]);
+  assert.deepEqual(errors, [{ rowNumber: 2, message: "Unrecognised date (expected YYYY-MM-DD)" }]);
+  assert.ok(!result.stdout.includes("PRIVATE-DEMO"));
+  assert.ok(!result.stderr.includes("PRIVATE-DEMO"));
+  const strict = cli(fixture("invalid-date.csv"), "--format", "actual-csv");
+  assert.equal(strict.status, 2, strict.stderr);
+  assert.equal(strict.stdout, "");
+  assert.ok(!strict.stderr.includes("PRIVATE-DEMO"));
+});
+
 test("signed amounts allow grouped thousands but not split digits or lines", () => {
   const valid = ["  GHS 1 234.56  ", "GH₵ 1 234.56 DR", "(1 234.56)", "1 234 567.89"];
   const invalid = ["1 2.50", "1\n2.50", "1\r2.50", "1 234.5 6", "12 34 567.89", "1 234,567.89"];
