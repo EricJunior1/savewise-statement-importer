@@ -437,3 +437,26 @@ test("duplicate split headings require an explicit choice without exposing row d
   const split = "Date,Description,Debit,Credit\n2026-04-02,Demo,0,20";
   assert.equal(importCsv(split).parsed[0].signedAmountMinor, 2000n);
 });
+
+test("rejects NUL-only descriptions while preserving Unicode and multiline text", () => {
+  for (const desc of [String.fromCharCode(0), "\0\0", " \0 "]) {
+    for (const csv of [
+      `Date,Description,Amount\n2026-04-02,${desc},12`,
+      `Date,Description,Amount\n2026-04-02,"${desc}",12`,
+    ]) {
+      const res = importCsv(csv);
+      assert.equal(res.parsed.length, 0);
+      assert.equal(res.errors.length, 1);
+      assert.equal(res.errors[0].rowNumber, 1);
+      assert.equal(res.errors[0].message, "Missing description");
+      assert.ok(!res.errors[0].message.includes("\0"));
+      assert.throws(() => toActualCsv(res), /every source row to pass/);
+    }
+  }
+  const ok = importCsv('Date,Description,Amount\n2026-04-02,"Café 東京",12\n2026-04-03,"Line 1\nLine 2",15');
+  assert.equal(ok.errors.length, 0);
+  assert.deepEqual(ok.parsed.map((r) => r.description), ["Café 東京", "Line 1\nLine 2"]);
+  const exported = toActualCsv(ok);
+  assert.ok(exported.includes("Café 東京"));
+  assert.ok(exported.includes('"Line 1\nLine 2"'));
+});
