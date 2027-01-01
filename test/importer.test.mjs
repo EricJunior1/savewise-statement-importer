@@ -578,3 +578,33 @@ test("an exact Description wins over Payment Details in either order", () => {
     assert.equal(result.parsed[0].description, "Actual");
   }
 });
+
+test("rejects zero-width-space-only descriptions while preserving emoji joiners and Unicode", () => {
+  const cases = [
+    "Date,Description,Amount\n2026-04-01,\u200b,10",
+    'Date,Description,Amount\n2026-04-01,"\u200b",10',
+    "Date,Description,Amount\n2026-04-01,\u200b\u200b,10",
+    'Date,Description,Amount\n2026-04-01,"\u200b\u200b",10',
+    "Date,Description,Amount\n2026-04-01, \u200b\t ,10",
+    'Date,Description,Amount\n2026-04-01," \u200b\t\n ",10',
+    "Date,Description,Amount\n2026-04-01,\0\u200b ,10",
+    'Date,Description,Amount\n2026-04-01,"\0\u200b ",10',
+  ];
+  for (const csv of cases) {
+    const res = importCsv(csv);
+    assert.equal(res.parsed.length, 0);
+    assert.equal(res.errors.length, 1);
+    assert.equal(res.errors[0].rowNumber, 1);
+    assert.equal(res.errors[0].message, "Missing description");
+    assert.ok(!res.errors[0].message.includes("\u200b"));
+    assert.ok(!res.errors[0].message.includes("\0"));
+    assert.throws(() => toActualCsv(res), /every source row to pass/);
+  }
+  const family = "👩\u200d👩\u200d👧";
+  const ok = importCsv(`Date,Description,Amount\n2026-04-01,"${family} Gift",10\n2026-04-02,"Café\u200bNotes",15`);
+  assert.equal(ok.errors.length, 0);
+  assert.deepEqual(ok.parsed.map((r) => r.description), [`${family} Gift`, "Café\u200bNotes"]);
+  const exported = toActualCsv(ok);
+  assert.ok(exported.includes(`${family} Gift`));
+  assert.ok(exported.includes("Café\u200bNotes"));
+});

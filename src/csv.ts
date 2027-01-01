@@ -199,7 +199,7 @@ export function mapRows(rows: string[][], mapping: ColumnMapping, { hasHeader = 
     const date = parseStatementDate(raw[mapping.date] ?? "", mapping.dateFormat);
     if (!date) return errors.push({ rowNumber, message: `Unrecognised date (expected ${mapping.dateFormat})`, raw });
     const description = (raw[mapping.description] ?? "").trim();
-    if (!description.replace(/\0/g, "").trim()) return errors.push({ rowNumber, message: "Missing description", raw });
+    if (!description.replace(/[\0\u200b]/g, "").trim()) return errors.push({ rowNumber, message: "Missing description", raw });
     let signed: bigint;
     try {
       if (mapping.amount !== undefined) {
