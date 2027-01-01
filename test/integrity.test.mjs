@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { auditRunningBalances, importCsv, tableFromPdfWords, toActualCsv } from "../dist/index.js";
+import { auditRunningBalances, guessMapping, importCsv, parseCsv, tableFromPdfWords, toActualCsv } from "../dist/index.js";
 
 const columns = "Date,Description,Amount,Balance";
 const first = "2026-01-01,Deposit,10,110";
@@ -26,6 +26,30 @@ test("audit verifies exact balances in ascending and descending file order", () 
   const reverse = auditRunningBalances(fromRows(third, second, first).parsed);
   assert.equal(reverse.order, "newest-first");
   assert.equal(reverse.status, "balanced");
+});
+
+test("duplicate Balance headers require a choice before verifying transactions", () => {
+  for (const headings of ["Balance,Balance", " balance ,BALANCE "]) {
+    const csv = `Date,Description,Amount,${headings}\n2026-04-02,Demo,15,24,42\n2026-04-03,Transfer,-7,17,36`;
+    const [header, ...rows] = parseCsv(csv);
+    assert.equal(guessMapping(header, rows).balance, undefined);
+    assert.throws(() => importCsv(csv), /multiple Balance columns.*--mapping.*balance index/i);
+
+    const mapping = { date: 0, description: 1, amount: 2, dateFormat: "YYYY-MM-DD" };
+    const left = importCsv(csv, { mapping: { ...mapping, balance: 3 } });
+    const right = importCsv(csv, { mapping: { ...mapping, balance: 4 } });
+    assert.deepEqual(left.parsed.map(row => row.balanceMinor), [2400n, 1700n]);
+    assert.deepEqual(right.parsed.map(row => row.balanceMinor), [4200n, 3600n]);
+    assert.equal(auditRunningBalances(left.parsed).status, "balanced");
+    assert.equal(auditRunningBalances(right.parsed).status, "mismatch");
+  }
+});
+
+test("Balance Before and Balance After still verify using the closing balance", () => {
+  const result = importCsv("Date,Description,Balance Before,Balance After\n2026-04-02,Demo,9,24\n2026-04-03,Transfer,24,17");
+  assert.equal(result.derivedAmounts, true);
+  assert.equal(result.mapping.balance, 3);
+  assert.equal(auditRunningBalances(result.parsed).status, "balanced");
 });
 
 test("audit reports the exact difference and row numbers", () => {

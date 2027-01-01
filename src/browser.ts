@@ -1,5 +1,5 @@
 import {
-  guessMapping, hasDuplicateAmount, mapRows, parseCsv, withSignedAmount,
+  guessMapping, hasDuplicateHeader, mapRows, parseCsv, withSignedAmount,
   type ColumnMapping, type DateFormat, type ParsedRow, type RowError,
 } from "./csv.js";
 import { walletCsv } from "./wallet-csv.js";
@@ -48,8 +48,11 @@ export function normalize(rows: string[][], options: ImportOptions): ImportResul
   const validColumn = (index: unknown): index is number =>
     typeof index === "number" && Number.isInteger(index) && index >= 0 && index < width;
 
-  if (!options.mapping && amount === undefined && debit === undefined && credit === undefined && hasDuplicateAmount(header)) {
+  if (!options.mapping && amount === undefined && debit === undefined && credit === undefined && hasDuplicateHeader(header, "amount")) {
     throw new Error("Multiple Amount columns. Choose one in the mapping or use --mapping with a zero-based amount index.");
+  }
+  if (!options.mapping && balance === undefined && hasDuplicateHeader(header, "balance")) {
+    throw new Error("Multiple Balance columns. Choose one in the mapping or use --mapping with a zero-based balance index.");
   }
   if (!validColumn(date) || !validColumn(description) ||
       !dateFormat || !dateFormats.includes(dateFormat) ||
