@@ -450,7 +450,10 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
   const reference = hasDuplicateHeader(header, "reference")
     ? undefined
     : findIn(headingWords, /\b(?:ref|reference|(?:transaction|txn)\s+id|receipt)\b|^f\s*id$/i);
-  const balanceHeaders = headingWords.map((words) => (/\bblocked\b/i.test(words) ? "" : words));
+  const hasLedgerBalance = headingWords.some((words) => /^ledger\s+balance$/i.test(words.trim()));
+  const balanceHeaders = headingWords.map((words) => (
+    /\bblocked\b/i.test(words) || (hasLedgerBalance && /^pending\s+balance$/i.test(words.trim())) ? "" : words
+  ));
   const balance = hasDuplicateHeader(header, "balance")
     ? undefined
     : findIn(balanceHeaders, /^(running |closing |book )?balance$/i, /\bbal(ance)?\.?\s*after\b/i, /\bbalance\b/i);
