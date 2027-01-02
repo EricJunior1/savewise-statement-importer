@@ -191,9 +191,13 @@ export type ParsedRow = {
 
 export type RowError = { rowNumber: number; message: string; raw: string[] };
 
+// Money owed falls when a payment is made, so a change in it has the wrong sign for the account.
+const DEBT_BALANCE = /\b(?:outstanding|loans?|debts?|owed|owing|due|arrears|mortgage|credit\s*card)\b/i;
+
 function balanceColumns(header: string[]) {
-  const before = header.findIndex((h) => /\bbal(ance)?\.?\s*before\b|\bopening\s*bal(ance)?\b/i.test(h));
-  const after = header.findIndex((h) => /\bbal(ance)?\.?\s*after\b|\bclosing\s*bal(ance)?\b/i.test(h));
+  const find = (role: RegExp) => header.findIndex((h) => role.test(h) && !DEBT_BALANCE.test(h.replace(/_/g, " ")));
+  const before = find(/\bbal(ance)?\.?\s*before\b|\bopening\s*bal(ance)?\b/i);
+  const after = find(/\bbal(ance)?\.?\s*after\b|\bclosing\s*bal(ance)?\b/i);
   return { before, after };
 }
 
@@ -439,7 +443,8 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
     const adjustment = /^(?:tax|discount)(?:[\s-]+(?:amount|value))?$/i.test(label)
       || /^withdrawal[\s-]+charges?(?:[\s-]+amount)?$/i.test(label)
       || /^(?:service[\s-]+charge|commission|withholding[\s-]+tax)[\s-]+amount$/i.test(label);
-    return dateColumns[i] || identifier || adjustment || /\bfees?\b/i.test(words) ? "" : normalizeAmountHeader(h);
+    const debtBalance = DEBT_BALANCE.test(words) && /\bbal(?:ance)?\b/i.test(words);
+    return dateColumns[i] || identifier || adjustment || debtBalance || /\bfees?\b/i.test(words) ? "" : normalizeAmountHeader(h);
   });
   const signedAmount = findIn(amountHeaders, SIGNED_AMOUNT_PATTERN);
   const debit = signedAmount === undefined ? findIn(amountHeaders, /^debit|withdraw|money out|\bpaid out\b/i) : undefined;
