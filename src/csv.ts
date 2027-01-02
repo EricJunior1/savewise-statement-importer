@@ -413,7 +413,7 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
   const find = (...patterns: RegExp[]) => findIn(header, ...patterns);
   const dateColumns = header.map((h) => {
     const name = h.trim().replace(/([a-z0-9])([A-Z])/g, "$1 $2");
-    if (/^date[\s_-]+of[\s_-]+birth$/i.test(name)) return false;
+    if (/^date[\s_-]+of[\s_-]+birth$/i.test(name) || /^expiry[\s_-]+date$/i.test(name)) return false;
     return /(^|[^a-z0-9])date(?:time)?($|[^a-z0-9])/i.test(name)
       || /^(transaction|txn|trans|value|posting|credit|debit|booking|book|effective|settlement|payment|due)date(?:time)?$/i.test(name);
   });
