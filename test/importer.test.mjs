@@ -589,6 +589,61 @@ test("a birth date alone requires an explicit mapping", () => {
   assert.equal(result.parsed[0].signedAmountMinor, 500n);
 });
 
+test("automatic mapping skips Expiry Date in either column order", () => {
+  for (const expiry of ["Expiry Date", " expiry DATE ", "ExpiryDate", "expiry_date", "expiry-date"]) {
+    const expiryFirst = `Description,${expiry},Payment Date,Amount\nShop,2028-03-05,2027-01-02,-10`;
+    const paymentFirst = `Description,Payment Date,${expiry},Amount\nShop,2027-01-02,2028-03-05,-10`;
+    for (const [csv, paymentIndex, expiryIndex] of [
+      [expiryFirst, 2, 1],
+      [paymentFirst, 1, 2],
+    ]) {
+      const [header, ...rows] = parseCsv(csv);
+      assert.equal(guessMapping(header, rows).date, paymentIndex, header.join(","));
+      const result = importCsv(csv);
+      assert.equal(result.mapping.date, paymentIndex, header.join(","));
+      assert.deepEqual(result.errors, []);
+      assert.equal(result.parsed[0].localDate, "2027-01-02");
+      assert.equal(result.parsed[0].signedAmountMinor, -1000n);
+      assert.equal(toActualCsv(result), "Date,Description,Amount,Reference\r\n2027-01-02,Shop,-10.00,\r\n");
+
+      const explicit = importCsv(csv, {
+        mapping: { date: expiryIndex, description: 0, amount: 3, dateFormat: "YYYY-MM-DD" },
+      });
+      assert.equal(explicit.mapping.date, expiryIndex);
+      assert.deepEqual(explicit.errors, []);
+      assert.equal(explicit.parsed[0].localDate, "2028-03-05");
+      assert.equal(explicit.parsed[0].signedAmountMinor, -1000n);
+      assert.equal(toActualCsv(explicit), "Date,Description,Amount,Reference\r\n2028-03-05,Shop,-10.00,\r\n");
+    }
+  }
+});
+
+test("an expiry date alone requires an explicit mapping and does not fall back when Payment Date is invalid", () => {
+  const expiryOnly = "Description,Expiry Date,Amount\nShop,2028-03-05,-10";
+  const [header, ...rows] = parseCsv(expiryOnly);
+  assert.equal(guessMapping(header, rows).date, undefined);
+  assert.equal(guessMapping(header, rows).dateFormat, undefined);
+  assert.throws(() => importCsv(expiryOnly), /Provide a mapping/);
+  assert.throws(() => importCsv(expiryOnly, { dateFormat: "YYYY-MM-DD" }), /Provide a mapping/);
+  const mapping = { date: 1, description: 0, amount: 2, dateFormat: "YYYY-MM-DD" };
+  const explicit = importCsv(expiryOnly, { mapping });
+  assert.deepEqual(explicit.errors, []);
+  assert.equal(explicit.mapping.date, 1);
+  assert.equal(explicit.parsed[0].localDate, "2028-03-05");
+  assert.equal(explicit.parsed[0].signedAmountMinor, -1000n);
+  assert.equal(toActualCsv(explicit), "Date,Description,Amount,Reference\r\n2028-03-05,Shop,-10.00,\r\n");
+
+  const invalidPayment = importCsv("Description,Expiry Date,Payment Date,Amount\nShop,2028-03-05,not a date,-10", {
+    dateFormat: "YYYY-MM-DD",
+  });
+  assert.equal(invalidPayment.mapping.date, 2);
+  assert.deepEqual(invalidPayment.parsed, []);
+  assert.deepEqual(invalidPayment.errors.map(({ rowNumber, message }) => ({ rowNumber, message })), [
+    { rowNumber: 1, message: "Unrecognised date (expected YYYY-MM-DD)" },
+  ]);
+  assert.throws(() => toActualCsv(invalidPayment), /every source row/);
+});
+
 test("duplicate Amount headers require an explicit column", () => {
   for (const columns of ["Amount,Amount", " amount ,AMOUNT"]) {
     const csv = `Date,Description,${columns}\n2026-04-02,Demo,10,90`;
