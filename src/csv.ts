@@ -418,9 +418,9 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
       || /^(transaction|txn|trans|value|posting|credit|debit|booking|book|effective|settlement|payment|due)date(?:time)?$/i.test(name);
   });
   const firstDate = dateColumns.indexOf(true);
-  const namedDate = find(/^(transaction |txn |trans\.? |value |posting )?date$/i);
+  const namedDate = find(/^(transaction[ _]|txn |trans\.? |value |posting )?date$/i);
   const preferredDate = namedDate !== undefined && /^value date$/i.test(header[namedDate].trim())
-    ? find(/^transaction date$/i) ?? namedDate
+    ? find(/^transaction[ _]date$/i) ?? namedDate
     : namedDate;
   const fallbackDate = firstDate !== -1 && /^due date$/i.test(header[firstDate].trim())
     ? find(/^date & time$/i) ?? firstDate

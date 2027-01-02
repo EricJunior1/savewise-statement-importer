@@ -476,6 +476,7 @@ test("distinct Date and Value Date headers keep their existing automatic mapping
 test("Transaction Date takes priority over Value Date in either column order", () => {
   for (const [columns, values, transactionIndex, valueIndex] of [
     ["Value Date,Transaction Date", "2027-01-02,2027-01-01", 1, 0],
+    ["Value Date,Transaction_Date", "2027-01-02,2027-01-01", 1, 0],
     ["Transaction Date,Value Date", "2027-01-01,2027-01-02", 0, 1],
     [" value DATE ,TRANSACTION DATE", "2027-01-02,2027-01-01", 1, 0],
   ]) {
@@ -493,6 +494,35 @@ test("Transaction Date takes priority over Value Date in either column order", (
     assert.equal(explicit.parsed[0].localDate, "2027-01-02");
     assert.equal(explicit.parsed[0].signedAmountMinor, 1000n);
   }
+});
+
+test("Transaction_Date takes priority over Settlement Date unless mapped explicitly", () => {
+  for (const [columns, values, transactionIndex, settlementIndex] of [
+    ["Settlement Date,Transaction_Date", "2027-01-03,2027-01-02", 1, 0],
+    ["Transaction_Date,Settlement Date", "2027-01-02,2027-01-03", 0, 1],
+  ]) {
+    const csv = `${columns},Description,Amount\n${values},Tea,-10`;
+    const result = importCsv(csv);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.mapping.date, transactionIndex);
+    assert.equal(result.parsed[0].localDate, "2027-01-02");
+    assert.equal(result.parsed[0].signedAmountMinor, -1000n);
+    const explicit = importCsv(csv, {
+      mapping: { date: settlementIndex, description: 2, amount: 3, dateFormat: "YYYY-MM-DD" },
+    });
+    assert.deepEqual(explicit.errors, []);
+    assert.equal(explicit.parsed[0].localDate, "2027-01-03");
+    assert.equal(explicit.parsed[0].signedAmountMinor, -1000n);
+  }
+});
+
+test("invalid Transaction_Date is not silently replaced by Settlement Date", () => {
+  const result = importCsv("Settlement Date,Transaction_Date,Description,Amount\n2027-01-03,invalid,Tea,-10", {
+    dateFormat: "YYYY-MM-DD",
+  });
+  assert.equal(result.mapping.date, 1);
+  assert.equal(result.parsed.length, 0);
+  assert.equal(result.errors[0].message, "Unrecognised date (expected YYYY-MM-DD)");
 });
 
 test("Date & Time takes priority over Due Date in either column order", () => {
