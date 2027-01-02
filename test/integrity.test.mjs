@@ -104,6 +104,58 @@ test("duplicate Balance headers require a choice before verifying transactions",
   }
 });
 
+for (const [headings, balances, ledger] of [
+  ["Pending Balance,Ledger Balance", ["900,90", "900,85"], 3],
+  ["Ledger Balance,Pending Balance", ["90,900", "85,900"], 2],
+  ["pendingBalance, Ledger_Balance ", ["900,90", "900,85"], 3],
+  ["LEDGER BALANCE,pending_balance", ["90,900", "85,900"], 2],
+]) {
+  test(`Pending Balance is not audited as the ledger: ${headings}`, () => {
+    const input = `Date,Description,${headings},Amount\n2027-01-01,Shop,${balances[0]},-10\n2027-01-02,Payment,${balances[1]},-5`;
+    const result = importCsv(input);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.mapping.balance, ledger);
+    assert.deepEqual(result.parsed.map(row => row.balanceMinor), [9000n, 8500n]);
+    assert.deepEqual(result.parsed.map(row => row.signedAmountMinor), [-1000n, -500n]);
+    assert.deepEqual(auditRunningBalances(result.parsed), {
+      status: "balanced", order: "oldest-first", checkedTransitions: 1,
+      uncheckedTransitions: 0, mismatches: [],
+    });
+    assert.equal(toActualCsv(result), "Date,Description,Amount,Reference\r\n2027-01-01,Shop,-10.00,\r\n2027-01-02,Payment,-5.00,\r\n");
+
+    const explicit = importCsv(input, { mapping: {
+      date: 0, description: 1, amount: 4, balance: ledger === 2 ? 3 : 2, dateFormat: "YYYY-MM-DD",
+    } });
+    assert.deepEqual(explicit.errors, []);
+    assert.deepEqual(explicit.parsed.map(row => row.balanceMinor), [90000n, 90000n]);
+    assert.equal(auditRunningBalances(explicit.parsed).status, "mismatch");
+    assert.equal(toActualCsv(explicit), toActualCsv(result));
+  });
+}
+
+test("Pending/Ledger balance does not fall back to pending funds when the ledger cell is invalid", () => {
+  const result = importCsv("Date,Description,Pending Balance,Ledger Balance,Amount\n2027-01-01,Shop,900,90,-10\n2027-01-02,Payment,900,invalid,-5");
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.parsed.map(row => row.balanceMinor), [9000n, null]);
+  assert.deepEqual(auditRunningBalances(result.parsed), {
+    status: "inconclusive", order: "oldest-first", checkedTransitions: 0,
+    uncheckedTransitions: 1, mismatches: [],
+  });
+});
+
+test("Pending/Ledger balance preserves standalone and preferred balance headings and duplicate guards", () => {
+  for (const heading of ["Pending Balance", "Ledger Balance", "Available Balance"]) {
+    const result = importCsv(`Date,Description,Amount,${heading}\n2027-01-01,Shop,-10,90`);
+    assert.equal(result.parsed[0].balanceMinor, 9000n);
+  }
+  for (const heading of ["Balance", "Running Balance", "Closing Balance", "Book Balance", "Balance After"]) {
+    const result = importCsv(`Date,Description,Amount,Pending Balance,Ledger Balance,${heading}\n2027-01-01,Shop,-10,900,90,80`);
+    assert.equal(result.mapping.balance, 5);
+    assert.equal(result.parsed[0].balanceMinor, 8000n);
+  }
+  assert.throws(() => importCsv("Date,Description,Amount,Pending Balance,Ledger Balance,Balance,Balance\n2027-01-01,Shop,-10,900,90,80,70"), /multiple Balance columns.*--mapping.*balance index/i);
+});
+
 test("Balance Before and Balance After still verify using the closing balance", () => {
   const result = importCsv("Date,Description,Balance Before,Balance After\n2026-04-02,Demo,9,24\n2026-04-03,Transfer,24,17");
   assert.equal(result.derivedAmounts, true);
