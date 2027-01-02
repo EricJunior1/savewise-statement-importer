@@ -428,7 +428,7 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
   const date = hasDuplicateHeader(header, "date") ? undefined
     : preferredDate ?? (fallbackDate === -1 ? undefined : fallbackDate);
   const description = descriptionColumn(header);
-  // Exclude identifiers, fees and standalone adjustments when looking for the transaction amount.
+  // Exclude identifiers, fees, standalone adjustments and exchange rates from transaction amounts.
   const headingWords = header.map((h) => h.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " "));
   const amountHeaders = header.map((h, i) => {
     const words = headingWords[i];
@@ -439,7 +439,8 @@ export function guessMapping(header: string[], sample: string[][]): Partial<Colu
     const adjustment = /^(?:tax|discount)(?:[\s-]+(?:amount|value))?$/i.test(label)
       || /^withdrawal[\s-]+charges?(?:[\s-]+amount)?$/i.test(label)
       || /^(?:service[\s-]+charge|commission|withholding[\s-]+tax)[\s-]+amount$/i.test(label);
-    return dateColumns[i] || identifier || adjustment || /\bfees?\b/i.test(words) ? "" : normalizeAmountHeader(h);
+    const exchangeRate = /^exchange[\s-]+rate[\s-]+value$/i.test(label);
+    return dateColumns[i] || identifier || adjustment || exchangeRate || /\bfees?\b/i.test(words) ? "" : normalizeAmountHeader(h);
   });
   const signedAmount = findIn(amountHeaders, SIGNED_AMOUNT_PATTERN);
   const debit = signedAmount === undefined ? findIn(amountHeaders, /^debit|withdraw|money out|\bpaid out\b/i) : undefined;

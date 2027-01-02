@@ -309,6 +309,52 @@ test("Value Date does not displace Amount or a standalone Value column", () => {
   assert.equal(mapped.parsed[0].signedAmountMinor, 9000n);
 });
 
+test("Transaction Value wins over Exchange Rate Value in either column order", () => {
+  for (const heading of ["Exchange Rate Value", "ExchangeRateValue", "EXCHANGE_RATE_VALUE",
+      "Exchange-Rate-Value", " Exchange  Rate Value ", "Exchange Rate Value (USD)"]) {
+    for (const [columns, values, amount] of [
+      [`${heading},Transaction Value`, "15,-10", 3],
+      [`Transaction Value,${heading}`, "-10,15", 2],
+    ]) {
+      const csv = `Date,Description,${columns}\n2027-01-01,Shop,${values}`;
+      const result = importCsv(csv);
+      assert.deepEqual(result.errors, [], columns);
+      assert.equal(result.mapping.amount, amount, columns);
+      assert.deepEqual(result.parsed.map(row => [row.localDate, row.description, row.signedAmountMinor]),
+        [["2027-01-01", "Shop", -1000n]], columns);
+      assert.equal(toActualCsv(result), "Date,Description,Amount,Reference\r\n2027-01-01,Shop,-10.00,\r\n", columns);
+      const mapping = { date: 0, description: 1, amount: amount === 3 ? 2 : 3, dateFormat: "YYYY-MM-DD" };
+      assert.equal(importCsv(csv, { mapping }).parsed[0].signedAmountMinor, 1500n, columns);
+    }
+  }
+});
+
+test("Exchange Rate Value alone requires an explicit mapping", () => {
+  const csv = "Date,Description,Exchange Rate Value\n2027-01-01,Shop,15";
+  const [header, ...rows] = parseCsv(csv);
+  assert.equal(guessMapping(header, rows).amount, undefined);
+  assert.throws(() => importCsv(csv), /Provide a mapping/);
+  const mapping = { date: 0, description: 1, amount: 2, dateFormat: "YYYY-MM-DD" };
+  const explicit = importCsv(csv, { mapping });
+  assert.deepEqual(explicit.errors, []);
+  assert.equal(explicit.parsed[0].signedAmountMinor, 1500n);
+});
+
+test("exchange rate exclusion preserves other transaction value labels", () => {
+  for (const heading of ["Value", "Exchange Rate Adjusted Value"]) {
+    const result = importCsv(`Date,Description,${heading}\n2027-01-01,Shop,-10`);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.mapping.amount, 2);
+    assert.equal(result.parsed[0].signedAmountMinor, -1000n);
+  }
+  for (const heading of ["Amount", "Value", "Signed amount"]) {
+    const result = importCsv(`Date,Description,Exchange Rate Value,${heading}\n2027-01-01,Shop,15,-10`);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.mapping.amount, 3);
+    assert.equal(result.parsed[0].signedAmountMinor, -1000n);
+  }
+});
+
 test("exact Amount takes priority over a Fee Amount column", () => {
   const csv = "Value Date,Description,Fee Amount,Amount\n2026-04-02,Demo,2,88";
   const result = importCsv(csv);
